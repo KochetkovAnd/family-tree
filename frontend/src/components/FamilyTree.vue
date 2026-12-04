@@ -1,9 +1,11 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { nextTick, onMounted, ref } from 'vue'
 import { VueFlow, useVueFlow, MarkerType, type Edge, type Node } from '@vue-flow/core'
 import { Background } from '@vue-flow/background'
 import { Controls } from '@vue-flow/controls'
-import { getTree, resetDb } from '../api'
+import { getTree } from '../api'
+import { errorMessage } from '../api/errors'
+import type { TreeGraph } from '../types/domain'
 import { layoutTree, type EdgeKind } from '../composables/useTreeLayout'
 import { surnameKey } from '../utils/surname'
 import { session, clearSession } from '../auth/authState'
@@ -11,14 +13,18 @@ import { selectedTree, clearSelectedTree } from '../state/selectedTree'
 import PersonNode from './PersonNode.vue'
 import UnionNode from './UnionNode.vue'
 import PersonEditModal from './PersonEditModal.vue'
+import TreePhotoLibrary from './TreePhotoLibrary.vue'
 
 const { fitView } = useVueFlow()
 
 const nodes = ref<Node[]>([])
 const edges = ref<Edge[]>([])
 const loading = ref(true)
+const loadError = ref('')
 const openPersonId = ref<string | null>(null)
 const creatingNew = ref(false)
+const photoLibraryOpen = ref(false)
+const photosChanged = ref(false)
 // Grouped by surnameKey so gendered forms of the same family name (Иванов /
 // Иванова) show up as one selectable entry instead of splitting the family.
 const lastNameGroups = ref<{ key: string; label: string }[]>([])
@@ -33,7 +39,21 @@ const edgeStyle: Record<EdgeKind, { stroke: string; dash?: string; arrow?: boole
 
 async function loadTree() {
   loading.value = true
-  const graph = await getTree()
+  loadError.value = ''
+  try {
+    applyGraph(await getTree())
+  } catch (error) {
+    loadError.value = errorMessage(error, 'Не удалось загрузить дерево')
+  } finally {
+    loading.value = false
+  }
+  if (!loadError.value && nodes.value.length) {
+    await nextTick()
+    requestAnimationFrame(() => fitView({ padding: 0.2 }))
+  }
+}
+
+function applyGraph(graph: TreeGraph) {
   const laidOut = layoutTree(graph)
 
   const personNodes = laidOut.nodes.map((n) => ({
@@ -85,13 +105,9 @@ async function loadTree() {
     }
   }) as unknown as Edge[]
 
-  loading.value = false
 }
 
-onMounted(async () => {
-  await loadTree()
-  requestAnimationFrame(() => fitView({ padding: 0.2 }))
-})
+onMounted(loadTree)
 
 function onNodeClick(event: { node: Node }) {
   if (event.node.type !== 'person') return
@@ -108,14 +124,13 @@ async function onModalClosed(shouldRefresh: boolean) {
   if (shouldRefresh) await loadTree()
 }
 
-async function onReset() {
-  if (!confirm('Стереть все изменения и вернуть демо-данные по умолчанию?')) return
-  resetDb()
-  await loadTree()
-  requestAnimationFrame(() => fitView({ padding: 0.2 }))
+async function closePhotoLibrary() {
+  photoLibraryOpen.value = false
+  if (photosChanged.value) {
+    photosChanged.value = false
+    await loadTree()
+  }
 }
-
-const activeModalPersonId = computed(() => openPersonId.value)
 </script>
 
 <template>
@@ -127,8 +142,8 @@ const activeModalPersonId = computed(() => openPersonId.value)
           <option value="">Подсветить фамилию…</option>
           <option v-for="group in lastNameGroups" :key="group.key" :value="group.key">{{ group.label }}</option>
         </select>
-        <button class="btn" @click="openCreate">+ Новый человек</button>
-        <button class="btn btn-ghost" @click="onReset">Сбросить демо-данные</button>
+        <button v-if="nodes.length" class="btn" @click="openCreate">+ Новый человек</button>
+        <button type="button" class="btn btn-ghost" @click="photoLibraryOpen = true">Фототека</button>
         <button class="btn btn-ghost" @click="clearSelectedTree">Сменить дерево</button>
         <span v-if="session" class="user-name">{{ session.displayName }}</span>
         <button class="btn btn-ghost" @click="clearSession">Выйти</button>
@@ -136,8 +151,17 @@ const activeModalPersonId = computed(() => openPersonId.value)
     </header>
 
     <div class="canvas">
+      <div v-if="loading" class="loading">Загрузка дерева…</div>
+      <div v-else-if="loadError" class="loading" role="alert">
+        <p>{{ loadError }}</p>
+        <button class="btn btn-ghost" @click="loadTree">Повторить</button>
+      </div>
+      <div v-else-if="!nodes.length" class="loading empty-tree">
+        <span>В этом дереве пока нет людей.</span>
+        <button type="button" class="btn" @click="openCreate">Добавить первого человека</button>
+      </div>
       <VueFlow
-        v-if="!loading"
+        v-else
         v-model:nodes="nodes"
         v-model:edges="edges"
         :nodes-connectable="false"
@@ -160,14 +184,14 @@ const activeModalPersonId = computed(() => openPersonId.value)
         <Background :gap="24" />
         <Controls />
       </VueFlow>
-      <div v-else class="loading">Загрузка дерева…</div>
     </div>
 
     <PersonEditModal
-      v-if="activeModalPersonId || creatingNew"
-      :person-id="activeModalPersonId"
+      v-if="openPersonId || creatingNew"
+      :person-id="openPersonId"
       @close="onModalClosed"
     />
+    <TreePhotoLibrary v-if="photoLibraryOpen" @changed="photosChanged = true" @close="closePhotoLibrary" />
   </div>
 </template>
 
@@ -181,6 +205,8 @@ const activeModalPersonId = computed(() => openPersonId.value)
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
   padding: 12px 20px;
   border-bottom: 1px solid #e3e6ea;
   background: #fff;
@@ -193,6 +219,7 @@ const activeModalPersonId = computed(() => openPersonId.value)
 .toolbar-actions {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 8px;
 }
 .last-name-select {
@@ -215,9 +242,13 @@ const activeModalPersonId = computed(() => openPersonId.value)
 }
 .loading {
   display: flex;
+  gap: 12px;
   align-items: center;
   justify-content: center;
   height: 100%;
   color: #6b7280;
+}
+.empty-tree {
+  flex-direction: column;
 }
 </style>

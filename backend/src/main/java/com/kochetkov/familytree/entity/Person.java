@@ -31,6 +31,9 @@ import java.time.LocalDate;
 @FieldDefaults(level = AccessLevel.PRIVATE)
 public class Person extends AuditEntity {
 
+    @Column(name = "tree_id", nullable = false)
+    Long treeId;
+
     @Column(name = "person_lastname", nullable = false)
     String lastName;
 
@@ -45,4 +48,25 @@ public class Person extends AuditEntity {
 
     @Column(name = "person_birthplace")
     String birthPlace;
+
+    @Column(name = "person_maiden_name")
+    String maidenName;
+
+    @Column(name = "person_gender", length = 6)
+    String gender;
+
+    @Column(name = "person_birthday_approx", nullable = false)
+    boolean birthDateApprox;
+
+    @Column(name = "person_death_date")
+    LocalDate deathDate;
+
+    @Column(name = "person_death_date_approx", nullable = false)
+    boolean deathDateApprox;
+
+    @Column(name = "person_death_place")
+    String deathPlace;
+
+    @Column(name = "person_notes")
+    String notes;
 }

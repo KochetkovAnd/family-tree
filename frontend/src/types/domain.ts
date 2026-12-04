@@ -1,6 +1,3 @@
-// Shapes mirror docs/api.md exactly, so swapping the mock API for the real
-// backend later is a matter of replacing src/api/*, not touching components.
-
 export type Gender = 'MALE' | 'FEMALE'
 
 export interface Person {
@@ -9,28 +6,33 @@ export interface Person {
   lastName: string
   middleName?: string
   maidenName?: string
-  gender: Gender
+  gender: Gender | null
   birthDate?: string // ISO YYYY-MM-DD
   birthDateApprox?: boolean
   deathDate?: string
   deathDateApprox?: boolean
   birthPlace?: string
   deathPlace?: string
-  primaryPhotoId?: string
   notes?: string
 }
 
-export type PersonInput = Omit<Person, 'id'>
+export type PersonInput = Omit<Person, 'id' | 'gender'> & { gender: Gender }
 
 export interface TreeNode {
   id: string
   firstName: string
   lastName: string
   middleName?: string
-  gender: Gender
+  gender: Gender | null
   birthDate?: string
   deathDate?: string
-  thumbnailUrl?: string
+  primaryPhotoId?: string | null
+}
+
+export interface Photo {
+  id: string
+  primary: boolean
+  contentType: string
 }
 
 export type RelationshipType = 'PARENT_CHILD' | 'SPOUSE' | 'SIBLING'
@@ -44,15 +46,6 @@ export interface Relationship {
   marriageDate?: string
   divorceDate?: string
   status?: SpouseStatus
-}
-
-export interface Photo {
-  id: string
-  url: string
-  thumbnailUrl: string
-  personIds: string[]
-  takenDate?: string
-  caption?: string
 }
 
 export interface Relatives {

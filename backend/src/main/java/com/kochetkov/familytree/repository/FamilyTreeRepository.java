@@ -2,9 +2,12 @@ package com.kochetkov.familytree.repository;
 
 import com.kochetkov.familytree.entity.FamilyTree;
 import com.kochetkov.familytree.repository.base.AuditEntityRepository;
+import jakarta.persistence.LockModeType;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
 
 import java.util.List;
+import java.util.Optional;
 
 public interface FamilyTreeRepository extends AuditEntityRepository<FamilyTree> {
 
@@ -16,4 +19,8 @@ public interface FamilyTreeRepository extends AuditEntityRepository<FamilyTree> 
             AND uft.user.id = :userId
         """)
     List<FamilyTree> findByUserId(Long userId);
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select tree from FamilyTree tree where tree.id = :treeId and tree.deletedAt is null")
+    Optional<FamilyTree> lockActiveTree(Long treeId);
 }

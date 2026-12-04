@@ -8,16 +8,17 @@ spring:
     driver-class-name: org.postgresql.Driver
   jpa:
     hibernate:
-      # Hibernate only checks the schema matches the entities now — it never
-      # creates or alters tables/columns. No migration tool (Flyway/Liquibase)
-      # is wired up, so from here on, any entity change (new field, renamed
-      # column, new entity, ...) needs its DDL applied by hand (e.g. via psql)
-      # BEFORE the app is restarted, or startup fails validation. This was a
-      # deliberate choice over adding Flyway — revisit if hand-written SQL
-      # becomes a bottleneck.
+      # Flyway applies schema changes before Hibernate validates the mappings.
       ddl-auto: validate
+  servlet:
+    multipart:
+      max-file-size: 10MB
+      max-request-size: 11MB
 
 app:
+  photos:
+    # Legacy source used only by the Flyway migration into PostgreSQL.
+    directory: ${PHOTO_STORAGE_DIR:./uploads/photos}
   jwt:
     # 32+ bytes required for HS256. This is a placeholder for local dev only —
     # move it to an environment variable (and rotate it) before deploying

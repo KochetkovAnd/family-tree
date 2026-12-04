@@ -1,0 +1,55 @@
+name: family-tree-dev
+
+services:
+  db:
+    image: postgres:17
+    environment:
+      POSTGRES_DB: family_tree
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${DB_ADMIN_PASSWORD:-family-tree-local-admin}
+      FAMILY_TREE_DB_USER: family_tree
+      FAMILY_TREE_DB_PASSWORD: ${DB_PASSWORD:-family-tree-local-db}
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres", "-d", "family_tree"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+      - ./deploy/init-postgres.sql:/docker-entrypoint-initdb.d/10-app-user.sql:ro
+    restart: unless-stopped
+
+  backend:
+    build:
+      context: .
+      target: backend
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:postgresql://db:5432/family_tree
+      SPRING_DATASOURCE_USERNAME: family_tree
+      SPRING_DATASOURCE_PASSWORD: ${DB_PASSWORD:-family-tree-local-db}
+      SERVER_FORWARD_HEADERS_STRATEGY: framework
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: unless-stopped
+
+  gateway:
+    build:
+      context: .
+      target: gateway
+    environment:
+      APP_SITE_ADDRESS: http://localhost
+    ports:
+      - "127.0.0.1:${LOCAL_PORT:-8081}:80"
+    depends_on:
+      backend:
+        condition: service_started
+    volumes:
+      - caddy-data:/data
+      - caddy-config:/config
+    restart: unless-stopped
+
+volumes:
+  postgres-data:
+  caddy-data:
+  caddy-config:

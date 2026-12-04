@@ -1,145 +1,273 @@
 <script setup lang="ts">
-import { onMounted, ref, watch } from 'vue'
-import { getPersonPhotos, setPrimaryPhoto, untagPhoto, uploadPhoto } from '../api'
+import { nextTick, onMounted, onScopeDispose, ref } from 'vue'
+import { errorMessage } from '../api/errors'
+import { getPhotos, removePhotoTag, setPrimaryPhoto } from '../api/photos'
 import type { Photo } from '../types/domain'
+import PhotoImage from './PhotoImage.vue'
+import PhotoUploadDialog from './PhotoUploadDialog.vue'
+import PhotoPickerDialog from './PhotoPickerDialog.vue'
 
-const props = defineProps<{ personId: string; primaryPhotoId?: string }>()
+const props = defineProps<{ personId: string; disabled?: boolean }>()
 const emit = defineEmits<{ changed: [] }>()
+const busy = defineModel<boolean>('busy', { required: true })
 
 const photos = ref<Photo[]>([])
-const uploading = ref(false)
+const loading = ref(false)
+const loadError = ref('')
+const actionError = ref('')
+const expandedPhotoId = ref<string | null>(null)
+const addButton = ref<HTMLButtonElement | null>(null)
+const pickerButton = ref<HTMLButtonElement | null>(null)
+const uploadOpen = ref(false)
+const pickerOpen = ref(false)
+let request: AbortController | undefined
+let disposed = false
 
-async function refresh() {
-  photos.value = await getPersonPhotos(props.personId)
-}
+onScopeDispose(() => {
+  disposed = true
+  request?.abort()
+})
 
-onMounted(refresh)
-watch(() => props.personId, refresh)
-
-async function onFileChange(e: Event) {
-  const file = (e.target as HTMLInputElement).files?.[0]
-  if (!file) return
-  uploading.value = true
+async function loadPhotos() {
+  if (disposed) return
+  request?.abort()
+  const controller = new AbortController()
+  request = controller
+  loading.value = true
+  loadError.value = ''
   try {
-    const photo = await uploadPhoto(file, [props.personId])
-    if (!props.primaryPhotoId) {
-      await setPrimaryPhoto(props.personId, photo.id)
-    }
-    await refresh()
-    emit('changed')
+    const result = await getPhotos(props.personId, controller.signal)
+    if (!controller.signal.aborted) photos.value = result
+  } catch (error) {
+    if (!controller.signal.aborted) loadError.value = errorMessage(error, 'Не удалось загрузить фотографии')
   } finally {
-    uploading.value = false
-    ;(e.target as HTMLInputElement).value = ''
+    if (!controller.signal.aborted) loading.value = false
   }
 }
 
-async function makePrimary(photoId: string) {
-  await setPrimaryPhoto(props.personId, photoId)
-  emit('changed')
+onMounted(loadPhotos)
+
+async function changePhotos(action: () => Promise<unknown>, fallback: string) {
+  if (busy.value || props.disabled) return
+  busy.value = true
+  actionError.value = ''
+  try {
+    await action()
+    if (!disposed) {
+      emit('changed')
+      await loadPhotos()
+    }
+  } catch (error) {
+    if (!disposed) actionError.value = errorMessage(error, fallback)
+  } finally {
+    busy.value = false
+  }
 }
 
-async function removeTag(photoId: string) {
-  if (!confirm('Открепить это фото от человека? Если фото больше ни с кем не связано, оно будет удалено.')) return
-  await untagPhoto(props.personId, photoId)
-  await refresh()
+function openUpload() {
+  actionError.value = ''
+  uploadOpen.value = true
+}
+
+async function closeUpload() {
+  uploadOpen.value = false
+  await nextTick()
+  addButton.value?.focus()
+}
+
+function onPhotoSaved() {
   emit('changed')
+  void closeUpload()
+  void loadPhotos()
+}
+
+function openPicker() {
+  actionError.value = ''
+  pickerOpen.value = true
+}
+
+async function closePicker() {
+  pickerOpen.value = false
+  await nextTick()
+  pickerButton.value?.focus()
+}
+
+function onPhotoAttached() {
+  emit('changed')
+  void closePicker()
+  void loadPhotos()
+}
+
+function makePrimary(photoId: string) {
+  return changePhotos(() => setPrimaryPhoto(props.personId, photoId), 'Не удалось выбрать главное фото')
+}
+
+function removeFromGallery(photoId: string) {
+  if (!confirm('Убрать фотографию из карточки? Снимок останется в фототеке дерева.')) return
+  return changePhotos(async () => {
+    await removePhotoTag(props.personId, photoId)
+    if (expandedPhotoId.value === photoId) expandedPhotoId.value = null
+  }, 'Не удалось убрать фотографию')
+}
+
+function togglePhoto(photoId: string) {
+  expandedPhotoId.value = expandedPhotoId.value === photoId ? null : photoId
+}
+
+function photoAction(photo: Photo, index: number): string {
+  const action = expandedPhotoId.value === photo.id ? 'Свернуть фото' : 'Развернуть фото'
+  return `${action} ${index + 1}`
 }
 </script>
 
 <template>
-  <div class="gallery">
-    <div class="grid">
-      <div v-for="photo in photos" :key="photo.id" class="cell" :class="{ primary: photo.id === primaryPhotoId }">
-        <img :src="photo.thumbnailUrl" :alt="photo.caption ?? ''" />
-        <span v-if="photo.id === primaryPhotoId" class="badge">Главное</span>
-        <div class="cell-actions">
-          <button v-if="photo.id !== primaryPhotoId" type="button" @click="makePrimary(photo.id)">Сделать главным</button>
-          <button type="button" class="danger" @click="removeTag(photo.id)">Открепить</button>
-        </div>
-      </div>
+  <div :aria-busy="loading || busy">
+    <p v-if="loadError" class="photo-error" role="alert">
+      {{ loadError }}
+      <button type="button" class="btn btn-ghost small" @click="loadPhotos">Повторить</button>
+    </p>
+    <p v-else-if="loading && !photos.length" class="hint">Загрузка фотографий…</p>
+    <p v-else-if="!photos.length" class="hint">Фотографий пока нет.</p>
 
-      <label class="cell upload-cell" :class="{ busy: uploading }">
-        <input type="file" accept="image/*" :disabled="uploading" @change="onFileChange" />
-        <span>{{ uploading ? 'Загрузка…' : '+ Добавить фото' }}</span>
-      </label>
+    <ul v-if="photos.length" class="photo-list">
+      <li v-for="(photo, index) in photos" :key="photo.id" :class="{ 'is-expanded': expandedPhotoId === photo.id }">
+        <button type="button" class="thumbnail"
+          :aria-label="photoAction(photo, index)" :title="expandedPhotoId === photo.id ? 'Свернуть фото' : 'Развернуть фото'"
+          :aria-expanded="expandedPhotoId === photo.id" @click="togglePhoto(photo.id)"
+        >
+          <PhotoImage :photo-id="photo.id" variant="thumbnail" alt="">
+            <span>Загрузка…</span>
+            <template #error><span>Нет миниатюры</span></template>
+          </PhotoImage>
+          <span class="thumbnail-toggle" aria-hidden="true">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+              stroke-width="2" stroke-linecap="round" stroke-linejoin="round" focusable="false"
+            >
+              <path v-if="expandedPhotoId === photo.id" d="M4 20l6-6m0 5v-5H5M20 4l-6 6m5 0h-5V5" />
+              <path v-else d="M14 10l6-6m-5 0h5v5M10 14l-6 6m5 0H4v-5" />
+            </svg>
+          </span>
+        </button>
+        <div class="photo-details">
+          <strong v-if="photo.primary">Главное фото</strong>
+        </div>
+        <div class="photo-actions">
+          <button v-if="!photo.primary" type="button" class="btn btn-ghost small" :disabled="disabled || busy || loading" @click="makePrimary(photo.id)">
+            Сделать главным
+          </button>
+          <button type="button" class="btn btn-ghost small" :disabled="disabled || busy || loading" @click="removeFromGallery(photo.id)">
+            Убрать
+          </button>
+        </div>
+      </li>
+    </ul>
+
+    <div class="add-photo photo-actions">
+      <button ref="addButton" type="button" class="btn small" :disabled="disabled || busy" @click="openUpload">
+        Загрузить новое фото
+      </button>
+      <button ref="pickerButton" type="button" class="btn btn-ghost small" :disabled="disabled || busy" @click="openPicker">
+        Выбрать из фототеки
+      </button>
     </div>
+    <PhotoUploadDialog
+      v-if="uploadOpen"
+      v-model:busy="busy"
+      :person-id="personId"
+      @close="closeUpload"
+      @saved="onPhotoSaved"
+    />
+    <PhotoPickerDialog
+      v-if="pickerOpen"
+      v-model:busy="busy"
+      :person-id="personId"
+      @close="closePicker"
+      @saved="onPhotoAttached"
+    />
+    <p v-if="actionError" class="photo-error" role="alert">{{ actionError }}</p>
   </div>
 </template>
 
 <style scoped>
-.grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(96px, 1fr));
-  gap: 10px;
+.photo-list {
+  padding: 0;
+  margin: 0;
+  list-style: none;
 }
-.cell {
+.photo-list li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 0;
+  border-bottom: 1px solid #eee;
+}
+.thumbnail {
   position: relative;
+  display: grid;
+  place-items: center;
+  width: 64px;
   aspect-ratio: 1;
-  border-radius: 8px;
+  padding: 0;
   overflow: hidden;
-  background: #eee;
-  border: 2px solid transparent;
+  border: 0;
+  border-radius: var(--photo-corner-radius);
+  background: #f7f8fa;
+  color: #4b5563;
+  font-size: 11px;
+  cursor: pointer;
 }
-.cell.primary {
-  border-color: #3b6ea5;
-}
-.cell img {
+.thumbnail :deep(img) {
+  display: block;
   width: 100%;
   height: 100%;
   object-fit: cover;
-  display: block;
 }
-.badge {
+.thumbnail-toggle {
   position: absolute;
   top: 4px;
   left: 4px;
-  font-size: 10px;
-  background: #3b6ea5;
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 4px;
+  background: #111827cc;
   color: #fff;
-  padding: 2px 5px;
-  border-radius: 4px;
 }
-.cell-actions {
-  position: absolute;
-  inset: auto 0 0 0;
-  display: flex;
-  flex-direction: column;
+.is-expanded .thumbnail {
+  width: min(100%, 320px);
+}
+.is-expanded .thumbnail-toggle {
+  top: 10px;
+  left: 10px;
+  width: 28px;
+  height: 28px;
+}
+.photo-details {
+  flex: 1;
+  min-width: 90px;
+  display: grid;
   gap: 2px;
-  padding: 4px;
-  background: linear-gradient(to top, rgba(0, 0, 0, 0.65), transparent);
-  opacity: 0;
-  transition: opacity 0.12s;
+  font-size: 12px;
+  overflow-wrap: anywhere;
 }
-.cell:hover .cell-actions {
-  opacity: 1;
-}
-.cell-actions button {
-  font-size: 10px;
-  padding: 3px 4px;
-  border: none;
-  border-radius: 4px;
-  cursor: pointer;
-  background: #fff;
-}
-.cell-actions button.danger {
-  background: #f3d4d4;
-}
-.upload-cell {
+.photo-actions {
   display: flex;
-  align-items: center;
-  justify-content: center;
-  text-align: center;
-  border: 2px dashed #c7cdd6;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.add-photo {
+  margin-top: 8px;
+}
+.hint, .photo-error {
+  margin: 4px 0;
+  font-size: 12px;
+}
+.hint {
   color: #6b7280;
-  font-size: 11px;
-  cursor: pointer;
-  padding: 4px;
 }
-.upload-cell.busy {
-  opacity: 0.6;
-  cursor: default;
-}
-.upload-cell input {
-  display: none;
+.photo-error {
+  color: #b42318;
 }
 </style>

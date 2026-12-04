@@ -6,6 +6,7 @@ import com.kochetkov.familytree.dto.auth.RegisterRequest;
 import com.kochetkov.familytree.entity.User;
 import com.kochetkov.familytree.exception.ApiException;
 import com.kochetkov.familytree.repository.UserRepository;
+import com.kochetkov.familytree.security.AuthenticationPolicy;
 import com.kochetkov.familytree.security.JwtService;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.crypto.password.PasswordEncoder;
@@ -18,15 +19,23 @@ public class AuthService {
     private final UserRepository userRepository;
     private final PasswordEncoder passwordEncoder;
     private final JwtService jwtService;
+    private final AuthenticationPolicy policy;
 
-    public AuthService(UserRepository userRepository, PasswordEncoder passwordEncoder, JwtService jwtService) {
+    public AuthService(
+            UserRepository userRepository, PasswordEncoder passwordEncoder, JwtService jwtService,
+            AuthenticationPolicy policy
+    ) {
         this.userRepository = userRepository;
         this.passwordEncoder = passwordEncoder;
         this.jwtService = jwtService;
+        this.policy = policy;
     }
 
     @Transactional
     public AuthResponse register(RegisterRequest request) {
+        if (!policy.registrationEnabled()) {
+            throw new ApiException(HttpStatus.FORBIDDEN, "REGISTRATION_DISABLED", "Регистрация отключена");
+        }
         String nickname = request.nickname().trim();
         if (userRepository.existsByNickname(nickname)) {
             throw new ApiException(HttpStatus.CONFLICT, "NICKNAME_TAKEN", "Этот никнейм уже занят");
@@ -43,14 +52,18 @@ public class AuthService {
 
     public AuthResponse login(LoginRequest request) {
         String nickname = request.nickname().trim();
-        User user = userRepository.findByNickname(nickname)
-                .orElseThrow(() -> new ApiException(HttpStatus.UNAUTHORIZED, "INVALID_CREDENTIALS", "Неверный никнейм или пароль"));
+        if (!policy.canAuthenticate(nickname)) throw invalidCredentials();
+        User user = userRepository.findByNickname(nickname).orElseThrow(AuthService::invalidCredentials);
 
         if (!passwordEncoder.matches(request.password(), user.getPasswordHash())) {
-            throw new ApiException(HttpStatus.UNAUTHORIZED, "INVALID_CREDENTIALS", "Неверный никнейм или пароль");
+            throw invalidCredentials();
         }
 
         return toAuthResponse(user);
+    }
+
+    private static ApiException invalidCredentials() {
+        return new ApiException(HttpStatus.UNAUTHORIZED, "INVALID_CREDENTIALS", "Неверный никнейм или пароль");
     }
 
     private AuthResponse toAuthResponse(User user) {

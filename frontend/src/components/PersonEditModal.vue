@@ -9,9 +9,10 @@ import {
   listRelationships,
   updatePerson,
 } from '../api'
+import { errorMessage } from '../api/errors'
 import type { Gender, Person, PersonInput, Relatives, Relationship, RelationshipType } from '../types/domain'
 import PhotoGallery from './PhotoGallery.vue'
-import RelationAddForm from './RelationAddForm.vue'
+import RelationAddDialog from './RelationAddDialog.vue'
 
 const props = defineProps<{ personId: string | null }>()
 const emit = defineEmits<{ close: [changed: boolean] }>()
@@ -19,9 +20,14 @@ const emit = defineEmits<{ close: [changed: boolean] }>()
 const currentId = ref<string | null>(props.personId)
 const loading = ref(true)
 const saving = ref(false)
+const photoBusy = ref(false)
+const relationBusy = ref(false)
+const busy = computed(() => saving.value || photoBusy.value || relationBusy.value)
 const changed = ref(false)
+const loadError = ref('')
+const actionError = ref('')
 
-const emptyForm = (): PersonInput => ({
+const emptyForm = (): Omit<PersonInput, 'gender'> & { gender: Gender | null } => ({
   firstName: '',
   lastName: '',
   middleName: '',
@@ -34,12 +40,11 @@ const emptyForm = (): PersonInput => ({
   notes: '',
 })
 
-const form = reactive<PersonInput>(emptyForm())
-const primaryPhotoId = ref<string | undefined>(undefined)
+const form = reactive(emptyForm())
 
 const relatives = ref<Relatives>({ parents: [], children: [], spouses: [], siblings: [] })
 const relationshipRecords = ref<Relationship[]>([])
-const addFormOpen = ref(false)
+const relationDialogOpen = ref(false)
 
 interface RelationRow { person: Person; type: RelationshipType; label: string }
 
@@ -63,28 +68,38 @@ function applyPerson(person: Person) {
     maidenName: person.maidenName ?? '',
     gender: person.gender,
     birthDate: person.birthDate ?? '',
+    birthDateApprox: person.birthDateApprox,
     birthPlace: person.birthPlace ?? '',
     deathDate: person.deathDate ?? '',
+    deathDateApprox: person.deathDateApprox,
     deathPlace: person.deathPlace ?? '',
     notes: person.notes ?? '',
   })
-  primaryPhotoId.value = person.primaryPhotoId
 }
 
 async function refreshRelatives() {
   if (!currentId.value) return
-  relatives.value = await getRelatives(currentId.value)
-  relationshipRecords.value = await listRelationships(currentId.value)
+  const [nextRelatives, nextRelationships] = await Promise.all([
+    getRelatives(currentId.value),
+    listRelationships(currentId.value),
+  ])
+  relatives.value = nextRelatives
+  relationshipRecords.value = nextRelationships
 }
 
 async function load() {
   loading.value = true
-  if (currentId.value) {
-    const person = await getPerson(currentId.value)
-    applyPerson(person)
-    await refreshRelatives()
+  loadError.value = ''
+  try {
+    if (currentId.value) {
+      applyPerson(await getPerson(currentId.value))
+      await refreshRelatives()
+    }
+  } catch (error) {
+    loadError.value = errorMessage(error, 'Не удалось загрузить карточку')
+  } finally {
+    loading.value = false
   }
-  loading.value = false
 }
 
 onMounted(load)
@@ -102,61 +117,71 @@ async function removeRelationship(type: RelationshipType, related: Person, label
   const rec = findRelationship(type, related.id)
   if (!rec) return
   if (!confirm(`Удалить связь «${label}» с ${related.lastName} ${related.firstName}?`)) return
-  await deleteRelationship(rec.id)
-  await refreshRelatives()
-  changed.value = true
-}
-
-function toggleAdd() {
-  addFormOpen.value = !addFormOpen.value
-}
-
-async function onRelationAdded() {
-  addFormOpen.value = false
-  await refreshRelatives()
-  changed.value = true
-}
-
-async function onPhotosChanged() {
-  changed.value = true
-  if (currentId.value) {
-    const person = await getPerson(currentId.value)
-    primaryPhotoId.value = person.primaryPhotoId
+  actionError.value = ''
+  saving.value = true
+  try {
+    await deleteRelationship(rec.id)
+    changed.value = true
+    await refreshRelatives()
+  } catch (error) {
+    actionError.value = errorMessage(error, 'Не удалось удалить связь')
+  } finally {
+    saving.value = false
   }
 }
 
-function toInput(): PersonInput {
+function openRelationDialog() {
+  actionError.value = ''
+  relationDialogOpen.value = true
+}
+
+async function onRelationAdded() {
+  relationDialogOpen.value = false
+  changed.value = true
+  try {
+    await refreshRelatives()
+  } catch (error) {
+    actionError.value = errorMessage(error, 'Не удалось обновить список родственников')
+  }
+}
+
+function toInput(gender: Gender): PersonInput {
   return {
     firstName: form.firstName.trim(),
     lastName: form.lastName.trim(),
     middleName: form.middleName?.trim() || undefined,
     maidenName: form.maidenName?.trim() || undefined,
-    gender: form.gender,
+    gender,
     birthDate: form.birthDate || undefined,
+    birthDateApprox: form.birthDateApprox,
     birthPlace: form.birthPlace?.trim() || undefined,
     deathDate: form.deathDate || undefined,
+    deathDateApprox: form.deathDateApprox,
     deathPlace: form.deathPlace?.trim() || undefined,
     notes: form.notes?.trim() || undefined,
-    primaryPhotoId: primaryPhotoId.value,
   }
 }
 
 async function save() {
-  if (!form.firstName.trim() || !form.lastName.trim()) {
-    alert('Укажите как минимум фамилию и имя.')
+  actionError.value = ''
+  if (!form.firstName.trim() || !form.lastName.trim() || !form.gender) {
+    actionError.value = 'Укажите фамилию, имя и пол.'
     return
   }
+  const input = toInput(form.gender)
   saving.value = true
   try {
     if (isCreating.value) {
-      const created = await createPerson(toInput())
+      const created = await createPerson(input)
       currentId.value = created.id
       changed.value = true
       await refreshRelatives()
     } else {
-      await updatePerson(currentId.value!, toInput())
+      await updatePerson(currentId.value!, input)
       changed.value = true
     }
+  } catch (error) {
+    actionError.value = errorMessage(error, 'Не удалось сохранить карточку')
   } finally {
     saving.value = false
   }
@@ -165,11 +190,20 @@ async function save() {
 async function removePerson() {
   if (!currentId.value) return
   if (!confirm(`Удалить ${form.lastName} ${form.firstName} из дерева вместе со всеми связями?`)) return
-  await deletePerson(currentId.value)
-  emit('close', true)
+  saving.value = true
+  actionError.value = ''
+  try {
+    await deletePerson(currentId.value)
+    emit('close', true)
+  } catch (error) {
+    actionError.value = errorMessage(error, 'Не удалось удалить человека')
+  } finally {
+    saving.value = false
+  }
 }
 
 function close() {
+  if (busy.value) return
   emit('close', changed.value)
 }
 </script>
@@ -179,10 +213,14 @@ function close() {
     <div class="modal">
       <header class="modal-header">
         <h2>{{ title }}</h2>
-        <button type="button" class="icon-btn" @click="close">×</button>
+        <button type="button" class="icon-btn" :disabled="busy" @click="close">×</button>
       </header>
 
       <div v-if="loading" class="loading">Загрузка…</div>
+      <div v-else-if="loadError" class="loading" role="alert">
+        <p>{{ loadError }}</p>
+        <button type="button" class="btn btn-ghost" @click="load">Повторить</button>
+      </div>
 
       <div v-else class="modal-body">
         <section class="fields">
@@ -193,6 +231,7 @@ function close() {
             <label v-if="form.gender === 'FEMALE'">Девичья фамилия<input v-model="form.maidenName" type="text" /></label>
             <label>Пол
               <select v-model="form.gender">
+                <option :value="null" disabled>Укажите пол</option>
                 <option value="MALE">Мужской</option>
                 <option value="FEMALE">Женский</option>
               </select>
@@ -205,25 +244,28 @@ function close() {
           <label class="notes">Заметки<textarea v-model="form.notes" rows="2"></textarea></label>
         </section>
 
-        <section v-if="!isCreating" class="section">
-          <h3>Фото</h3>
-          <PhotoGallery :person-id="currentId!" :primary-photo-id="primaryPhotoId" @changed="onPhotosChanged" />
+        <section v-if="isCreating" class="section hint-section">
+          <p class="hint">Фотографии и родственные связи можно добавить после сохранения.</p>
         </section>
-        <section v-else class="section hint-section">
-          <p class="hint">Фото и родственные связи можно добавить сразу после сохранения.</p>
+
+        <section v-if="currentId" class="section">
+          <h3>Фотографии</h3>
+          <PhotoGallery :key="currentId" v-model:busy="photoBusy" :person-id="currentId" :disabled="saving || relationBusy" @changed="changed = true" />
         </section>
 
         <section v-if="!isCreating" class="section">
           <div class="section-header">
             <h3>Родственные связи</h3>
-            <button type="button" class="btn btn-ghost small" @click="toggleAdd">+ Добавить</button>
+            <button type="button" class="btn btn-ghost small" :disabled="busy" @click="openRelationDialog">Добавить связь</button>
           </div>
 
-          <RelationAddForm
-            v-if="addFormOpen"
-            :person-id="currentId!"
+          <RelationAddDialog
+            v-if="relationDialogOpen && currentId"
+            v-model:busy="relationBusy"
+            :person-id="currentId"
             @added="onRelationAdded"
-            @cancel="addFormOpen = false"
+            @person-created="changed = true"
+            @cancel="relationDialogOpen = false"
           />
 
           <table v-if="relationRows.length" class="relations-table">
@@ -239,7 +281,7 @@ function close() {
                 <td>{{ row.person.lastName }} {{ row.person.firstName }}</td>
                 <td>{{ row.label }}</td>
                 <td class="remove-cell">
-                  <button type="button" class="remove" @click="removeRelationship(row.type, row.person, row.label)">✕</button>
+                  <button type="button" class="remove" :disabled="busy" @click="removeRelationship(row.type, row.person, row.label)">✕</button>
                 </td>
               </tr>
             </tbody>
@@ -248,11 +290,12 @@ function close() {
         </section>
       </div>
 
+      <p v-if="actionError" class="action-error" role="alert">{{ actionError }}</p>
       <footer class="modal-footer">
-        <button v-if="!isCreating" type="button" class="btn btn-danger" @click="removePerson">Удалить человека</button>
+        <button v-if="!isCreating && !loadError && !loading" type="button" class="btn btn-danger" :disabled="busy" @click="removePerson">Удалить человека</button>
         <div class="spacer"></div>
-        <button type="button" class="btn btn-ghost" @click="close">Закрыть</button>
-        <button type="button" class="btn" :disabled="saving" @click="save">
+        <button type="button" class="btn btn-ghost" :disabled="busy" @click="close">Закрыть</button>
+        <button type="button" class="btn" :disabled="busy || loading || !!loadError" @click="save">
           {{ isCreating ? 'Создать' : 'Сохранить' }}
         </button>
       </footer>
@@ -261,6 +304,11 @@ function close() {
 </template>
 
 <style scoped>
+.action-error {
+  margin: 0;
+  padding: 8px 16px;
+  color: #b42318;
+}
 .overlay {
   position: fixed;
   inset: 0;

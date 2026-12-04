@@ -11,21 +11,30 @@ import org.springframework.stereotype.Service;
 public class AppUserDetailsService implements UserDetailsService {
 
     private final UserRepository userRepository;
+    private final AuthenticationPolicy policy;
 
-    public AppUserDetailsService(UserRepository userRepository) {
+    public AppUserDetailsService(UserRepository userRepository, AuthenticationPolicy policy) {
         this.userRepository = userRepository;
+        this.policy = policy;
     }
 
     @Override
     public UserDetails loadUserByUsername(String nickname) {
         User user = userRepository.findByNickname(nickname)
                 .orElseThrow(() -> new UsernameNotFoundException("No user with nickname " + nickname));
-        return new AppUserPrincipal(user);
+        return principal(user);
     }
 
     public UserDetails loadUserById(Long id) {
         User user = userRepository.findById(id)
                 .orElseThrow(() -> new UsernameNotFoundException("No user with id " + id));
+        return principal(user);
+    }
+
+    private UserDetails principal(User user) {
+        if (!policy.canAuthenticate(user.getNickname())) {
+            throw new UsernameNotFoundException("Account is unavailable");
+        }
         return new AppUserPrincipal(user);
     }
 }

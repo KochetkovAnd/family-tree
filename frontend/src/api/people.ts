@@ -1,85 +1,27 @@
-import { v4 as uuid } from 'uuid'
-import { db, persist } from './db'
-import { ApiError } from './errors'
 import type { Person, PersonInput, Relatives } from '../types/domain'
+import { treeRequest } from './http'
 
-const LATENCY_MS = 150
-const delay = () => new Promise((r) => setTimeout(r, LATENCY_MS))
-
-function requirePerson(id: string): Person {
-  const person = db.persons.find((p) => p.id === id)
-  if (!person) throw new ApiError('PERSON_NOT_FOUND', `Person ${id} not found`)
-  return person
+export function listPersons(search = '', signal?: AbortSignal): Promise<Person[]> {
+  const query = new URLSearchParams({ search })
+  return treeRequest<Person[]>(`/persons?${query}`, { signal })
 }
 
-// GET /api/persons?search=
-export async function listPersons(search = ''): Promise<Person[]> {
-  await delay()
-  const q = search.trim().toLowerCase()
-  if (!q) return [...db.persons]
-  return db.persons.filter((p) =>
-    `${p.lastName} ${p.firstName} ${p.middleName ?? ''}`.toLowerCase().includes(q),
-  )
+export function getPerson(id: string): Promise<Person> {
+  return treeRequest<Person>(`/persons/${id}`)
 }
 
-// GET /api/persons/{id}
-export async function getPerson(id: string): Promise<Person> {
-  await delay()
-  return { ...requirePerson(id) }
+export function createPerson(input: PersonInput): Promise<Person> {
+  return treeRequest<Person>('/persons', { method: 'POST', body: input })
 }
 
-// POST /api/persons
-export async function createPerson(input: PersonInput): Promise<Person> {
-  await delay()
-  const person: Person = { id: uuid(), ...input }
-  db.persons.push(person)
-  persist()
-  return { ...person }
+export function updatePerson(id: string, input: PersonInput): Promise<Person> {
+  return treeRequest<Person>(`/persons/${id}`, { method: 'PUT', body: input })
 }
 
-// PUT /api/persons/{id}
-export async function updatePerson(id: string, input: Partial<PersonInput>): Promise<Person> {
-  await delay()
-  const person = requirePerson(id)
-  Object.assign(person, input)
-  persist()
-  return { ...person }
+export function deletePerson(id: string): Promise<void> {
+  return treeRequest<void>(`/persons/${id}`, { method: 'DELETE' })
 }
 
-// DELETE /api/persons/{id} — cascades to relationships and photo tags
-export async function deletePerson(id: string): Promise<void> {
-  await delay()
-  requirePerson(id)
-  db.persons = db.persons.filter((p) => p.id !== id)
-  db.relationships = db.relationships.filter((r) => r.personAId !== id && r.personBId !== id)
-  db.photos.forEach((photo) => {
-    photo.personIds = photo.personIds.filter((pid) => pid !== id)
-  })
-  db.photos = db.photos.filter((photo) => photo.personIds.length > 0)
-  persist()
-}
-
-// GET /api/persons/{id}/relatives
-export async function getRelatives(id: string): Promise<Relatives> {
-  await delay()
-  requirePerson(id)
-  const byId = (pid: string) => db.persons.find((p) => p.id === pid)!
-
-  const parents = db.relationships
-    .filter((r) => r.type === 'PARENT_CHILD' && r.personBId === id)
-    .map((r) => byId(r.personAId))
-
-  const children = db.relationships
-    .filter((r) => r.type === 'PARENT_CHILD' && r.personAId === id)
-    .map((r) => byId(r.personBId))
-
-  const spouses = db.relationships
-    .filter((r) => r.type === 'SPOUSE' && (r.personAId === id || r.personBId === id))
-    .map((r) => byId(r.personAId === id ? r.personBId : r.personAId))
-
-  const siblings = db.relationships
-    .filter((r) => r.type === 'SIBLING' && (r.personAId === id || r.personBId === id))
-    .map((r) => byId(r.personAId === id ? r.personBId : r.personAId))
-
-  return { parents, children, spouses, siblings }
+export function getRelatives(id: string): Promise<Relatives> {
+  return treeRequest<Relatives>(`/persons/${id}/relatives`)
 }

@@ -14,8 +14,6 @@ function load(): AuthSession | null {
   }
 }
 
-// Module-level singleton (same pattern as src/api/db.ts) rather than Pinia —
-// this is the one bit of global state the app needs, not worth a store lib.
 export const session = ref<AuthSession | null>(load())
 
 export function setSession(next: AuthSession) {

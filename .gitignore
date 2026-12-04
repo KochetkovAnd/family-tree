@@ -10,8 +10,14 @@ out/
 # Java / Spring backend (backend/ doesn't exist yet, but this covers it once it does)
 backend/target/
 backend/build/
+/backend/uploads/
+/uploads/
 backend/.mvn/wrapper/maven-wrapper.jar
 *.class
 HELP.md
+/.env
+/.env.*
+!/.env.production.example
+*.dump
 
 # Frontend build output and deps are covered by frontend/.gitignore

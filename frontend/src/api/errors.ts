@@ -1,5 +1,3 @@
-// Mirrors the error shape from docs/api.md so error handling in components
-// doesn't need to change when the mock is swapped for real HTTP calls.
 export class ApiError extends Error {
   error: string
 
@@ -7,4 +5,8 @@ export class ApiError extends Error {
     super(message)
     this.error = error
   }
+}
+
+export function errorMessage(error: unknown, fallback: string): string {
+  return error instanceof ApiError ? error.message : fallback
 }

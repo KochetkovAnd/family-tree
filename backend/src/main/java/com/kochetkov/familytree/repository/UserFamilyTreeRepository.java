@@ -10,4 +10,6 @@ public interface UserFamilyTreeRepository extends JpaRepository<UserFamilyTree, 
     List<UserFamilyTree> findAllByUserId(Long userId);
 
     boolean existsByUserIdAndTreeId(Long userId, Long treeId);
+
+    boolean existsByUserIdAndTreeIdAndDeletedAtIsNullAndTreeDeletedAtIsNull(Long userId, Long treeId);
 }

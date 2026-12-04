@@ -3,6 +3,7 @@ import { computed } from 'vue'
 import { Handle, Position, useVueFlow } from '@vue-flow/core'
 import type { TreeNode } from '../types/domain'
 import { genderColor, initialsOf } from '../api/avatar'
+import PhotoImage from './PhotoImage.vue'
 
 const props = defineProps<{
   data: TreeNode
@@ -57,7 +58,12 @@ const years = computed(() => {
     <Handle id="r-source-union" type="source" :position="Position.Right" class="anchor" style="top: calc(50% + 10px)" />
 
     <div v-if="showPhoto" class="photo">
-      <img v-if="data.thumbnailUrl" :src="data.thumbnailUrl" :alt="fullName" draggable="false" />
+      <PhotoImage v-if="data.primaryPhotoId" :photo-id="data.primaryPhotoId" variant="thumbnail" :alt="fullName">
+        <div class="photo-placeholder">{{ initialsOf(data.firstName, data.lastName) }}</div>
+        <template #error>
+          <div class="photo-placeholder">{{ initialsOf(data.firstName, data.lastName) }}</div>
+        </template>
+      </PhotoImage>
       <div v-else class="photo-placeholder">{{ initialsOf(data.firstName, data.lastName) }}</div>
     </div>
     <div class="info">
@@ -104,11 +110,11 @@ const years = computed(() => {
   width: 64px;
   height: 64px;
   margin: 0 auto 6px;
-  border-radius: 50%;
+  border-radius: var(--photo-corner-radius);
   overflow: hidden;
   background: #eee;
 }
-.photo img {
+.photo :deep(img) {
   width: 100%;
   height: 100%;
   object-fit: cover;
