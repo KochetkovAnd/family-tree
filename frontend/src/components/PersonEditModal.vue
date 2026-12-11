@@ -27,13 +27,12 @@ const changed = ref(false)
 const loadError = ref('')
 const actionError = ref('')
 
-const emptyForm = (): Omit<PersonInput, 'gender'> & { gender: Gender | null } => ({
+const emptyForm = (): Omit<PersonInput, 'gender' | 'birthDate'> & { gender: Gender | null } => ({
   firstName: '',
   lastName: '',
   middleName: '',
   maidenName: '',
   gender: 'MALE' as Gender,
-  birthDate: '',
   birthPlace: '',
   deathDate: '',
   deathPlace: '',
@@ -41,6 +40,7 @@ const emptyForm = (): Omit<PersonInput, 'gender'> & { gender: Gender | null } =>
 })
 
 const form = reactive(emptyForm())
+const birthDate = reactive({ day: '', month: '', year: '' })
 
 const relatives = ref<Relatives>({ parents: [], children: [], spouses: [], siblings: [] })
 const relationshipRecords = ref<Relationship[]>([])
@@ -61,13 +61,14 @@ const title = computed(() =>
 )
 
 function applyPerson(person: Person) {
+  const [, year = '', month = '', day = ''] = person.birthDate?.match(/^([+-]?\d+)-(\d{2})-(\d{2})$/) ?? []
+  Object.assign(birthDate, { day, month, year })
   Object.assign(form, {
     firstName: person.firstName,
     lastName: person.lastName,
     middleName: person.middleName ?? '',
     maidenName: person.maidenName ?? '',
     gender: person.gender,
-    birthDate: person.birthDate ?? '',
     birthDateApprox: person.birthDateApprox,
     birthPlace: person.birthPlace ?? '',
     deathDate: person.deathDate ?? '',
@@ -145,14 +146,33 @@ async function onRelationAdded() {
   }
 }
 
-function toInput(gender: Gender): PersonInput {
+function parseBirthDate(): string | undefined | null {
+  const dayText = birthDate.day.trim()
+  const monthText = birthDate.month.trim()
+  const yearText = birthDate.year.trim()
+  if (!dayText && !monthText && !yearText) return undefined
+  if (!/^\d{1,2}$/.test(dayText) || !/^\d{1,2}$/.test(monthText) || !/^[+-]?\d{1,9}$/.test(yearText)) return null
+
+  const day = Number(dayText)
+  const month = Number(monthText)
+  const year = Number(yearText)
+  const leapYear = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0)
+  const daysPerMonth = [31, leapYear ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]
+  const maxDay = daysPerMonth[month - 1]
+  if (year === 0 || maxDay === undefined || day < 1 || day > maxDay) return null
+
+  const sign = year < 0 ? '-' : year > 9999 ? '+' : ''
+  return `${sign}${String(Math.abs(year)).padStart(4, '0')}-${monthText.padStart(2, '0')}-${dayText.padStart(2, '0')}`
+}
+
+function toInput(gender: Gender, parsedBirthDate: string | undefined): PersonInput {
   return {
     firstName: form.firstName.trim(),
     lastName: form.lastName.trim(),
     middleName: form.middleName?.trim() || undefined,
     maidenName: form.maidenName?.trim() || undefined,
     gender,
-    birthDate: form.birthDate || undefined,
+    birthDate: parsedBirthDate,
     birthDateApprox: form.birthDateApprox,
     birthPlace: form.birthPlace?.trim() || undefined,
     deathDate: form.deathDate || undefined,
@@ -168,7 +188,12 @@ async function save() {
     actionError.value = 'Укажите фамилию, имя и пол.'
     return
   }
-  const input = toInput(form.gender)
+  const parsedBirthDate = parseBirthDate()
+  if (parsedBirthDate === null) {
+    actionError.value = 'Укажите корректные день, месяц и год рождения или оставьте все три поля пустыми.'
+    return
+  }
+  const input = toInput(form.gender, parsedBirthDate)
   saving.value = true
   try {
     if (isCreating.value) {
@@ -236,7 +261,14 @@ function close() {
                 <option value="FEMALE">Женский</option>
               </select>
             </label>
-            <label>Дата рождения<input v-model="form.birthDate" type="date" /></label>
+            <fieldset class="birth-date">
+              <legend>Дата рождения</legend>
+              <div class="birth-date-fields">
+                <label>День<input v-model="birthDate.day" type="text" inputmode="numeric" maxlength="2" /></label>
+                <label>Месяц<input v-model="birthDate.month" type="text" inputmode="numeric" maxlength="2" /></label>
+                <label>Год<input v-model="birthDate.year" type="text" inputmode="numeric" /></label>
+              </div>
+            </fieldset>
             <label>Место рождения<input v-model="form.birthPlace" type="text" /></label>
             <label>Дата смерти<input v-model="form.deathDate" type="date" /></label>
             <label>Место смерти<input v-model="form.deathPlace" type="text" /></label>
@@ -360,6 +392,32 @@ function close() {
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 10px 12px;
+}
+.birth-date {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.birth-date legend {
+  padding: 0;
+  margin-bottom: 4px;
+  color: #4b5563;
+  font-size: 12px;
+}
+.birth-date-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr)) minmax(0, 1.3fr);
+  gap: 6px;
+}
+.birth-date-fields input {
+  min-width: 0;
+  font-size: 16px;
+}
+@media (max-width: 480px) {
+  .birth-date {
+    grid-column: 1 / -1;
+  }
 }
 label {
   display: flex;
