@@ -612,7 +612,12 @@ async function deletePhoto(photoId: string) {
     border-left: 0;
     border-top: 1px solid #e3e6ea;
   }
-  .tagged-people { max-height: 12vh; }
+  .photo-details { overflow-y: auto; overscroll-behavior: contain; }
+  .photo-details > * { flex: 0 0 auto; }
+  .tagged-people { max-height: 18dvh; }
+  .candidates { overflow: visible; }
+  .library-close, .carousel-arrow { width: 44px; height: 44px; }
+  .tag-search input { font-size: 16px; }
   .carousel-strip li { flex-basis: 48px; }
   .carousel-upload { width: 48px; height: 48px; }
 }

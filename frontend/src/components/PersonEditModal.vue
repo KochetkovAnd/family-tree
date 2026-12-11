@@ -11,12 +11,15 @@ import {
 } from '../api'
 import { errorMessage } from '../api/errors'
 import type { Gender, Person, PersonInput, Relatives, Relationship, RelationshipType } from '../types/domain'
+import PersonDateFields from './PersonDateFields.vue'
+import { parseDate, splitDate } from '../utils/personDate'
 import PhotoGallery from './PhotoGallery.vue'
 import RelationAddDialog from './RelationAddDialog.vue'
 
 const props = defineProps<{ personId: string | null }>()
 const emit = defineEmits<{ close: [changed: boolean] }>()
 
+const dialog = ref<HTMLDialogElement>()
 const currentId = ref<string | null>(props.personId)
 const loading = ref(true)
 const saving = ref(false)
@@ -27,20 +30,20 @@ const changed = ref(false)
 const loadError = ref('')
 const actionError = ref('')
 
-const emptyForm = (): Omit<PersonInput, 'gender' | 'birthDate'> & { gender: Gender | null } => ({
+const emptyForm = (): Omit<PersonInput, 'gender' | 'birthDate' | 'deathDate'> & { gender: Gender | null } => ({
   firstName: '',
   lastName: '',
   middleName: '',
   maidenName: '',
   gender: 'MALE' as Gender,
   birthPlace: '',
-  deathDate: '',
   deathPlace: '',
   notes: '',
 })
 
 const form = reactive(emptyForm())
-const birthDate = reactive({ day: '', month: '', year: '' })
+const birthDate = ref(splitDate())
+const deathDate = ref(splitDate())
 
 const relatives = ref<Relatives>({ parents: [], children: [], spouses: [], siblings: [] })
 const relationshipRecords = ref<Relationship[]>([])
@@ -61,8 +64,8 @@ const title = computed(() =>
 )
 
 function applyPerson(person: Person) {
-  const [, year = '', month = '', day = ''] = person.birthDate?.match(/^([+-]?\d+)-(\d{2})-(\d{2})$/) ?? []
-  Object.assign(birthDate, { day, month, year })
+  birthDate.value = splitDate(person.birthDate)
+  deathDate.value = splitDate(person.deathDate)
   Object.assign(form, {
     firstName: person.firstName,
     lastName: person.lastName,
@@ -71,7 +74,6 @@ function applyPerson(person: Person) {
     gender: person.gender,
     birthDateApprox: person.birthDateApprox,
     birthPlace: person.birthPlace ?? '',
-    deathDate: person.deathDate ?? '',
     deathDateApprox: person.deathDateApprox,
     deathPlace: person.deathPlace ?? '',
     notes: person.notes ?? '',
@@ -103,7 +105,10 @@ async function load() {
   }
 }
 
-onMounted(load)
+onMounted(() => {
+  dialog.value?.showModal()
+  void load()
+})
 
 function findRelationship(type: RelationshipType, relatedId: string) {
   return relationshipRecords.value.find(
@@ -146,26 +151,7 @@ async function onRelationAdded() {
   }
 }
 
-function parseBirthDate(): string | undefined | null {
-  const dayText = birthDate.day.trim()
-  const monthText = birthDate.month.trim()
-  const yearText = birthDate.year.trim()
-  if (!dayText && !monthText && !yearText) return undefined
-  if (!/^\d{1,2}$/.test(dayText) || !/^\d{1,2}$/.test(monthText) || !/^[+-]?\d{1,9}$/.test(yearText)) return null
-
-  const day = Number(dayText)
-  const month = Number(monthText)
-  const year = Number(yearText)
-  const leapYear = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0)
-  const daysPerMonth = [31, leapYear ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]
-  const maxDay = daysPerMonth[month - 1]
-  if (year === 0 || maxDay === undefined || day < 1 || day > maxDay) return null
-
-  const sign = year < 0 ? '-' : year > 9999 ? '+' : ''
-  return `${sign}${String(Math.abs(year)).padStart(4, '0')}-${monthText.padStart(2, '0')}-${dayText.padStart(2, '0')}`
-}
-
-function toInput(gender: Gender, parsedBirthDate: string | undefined): PersonInput {
+function toInput(gender: Gender, parsedBirthDate: string | undefined, parsedDeathDate: string | undefined): PersonInput {
   return {
     firstName: form.firstName.trim(),
     lastName: form.lastName.trim(),
@@ -175,7 +161,7 @@ function toInput(gender: Gender, parsedBirthDate: string | undefined): PersonInp
     birthDate: parsedBirthDate,
     birthDateApprox: form.birthDateApprox,
     birthPlace: form.birthPlace?.trim() || undefined,
-    deathDate: form.deathDate || undefined,
+    deathDate: parsedDeathDate,
     deathDateApprox: form.deathDateApprox,
     deathPlace: form.deathPlace?.trim() || undefined,
     notes: form.notes?.trim() || undefined,
@@ -188,12 +174,17 @@ async function save() {
     actionError.value = 'Укажите фамилию, имя и пол.'
     return
   }
-  const parsedBirthDate = parseBirthDate()
+  const parsedBirthDate = parseDate(birthDate.value)
   if (parsedBirthDate === null) {
     actionError.value = 'Укажите корректные день, месяц и год рождения или оставьте все три поля пустыми.'
     return
   }
-  const input = toInput(form.gender, parsedBirthDate)
+  const parsedDeathDate = parseDate(deathDate.value)
+  if (parsedDeathDate === null) {
+    actionError.value = 'Укажите корректные день, месяц и год смерти или оставьте все три поля пустыми.'
+    return
+  }
+  const input = toInput(form.gender, parsedBirthDate, parsedDeathDate)
   saving.value = true
   try {
     if (isCreating.value) {
@@ -234,11 +225,11 @@ function close() {
 </script>
 
 <template>
-  <div class="overlay" @click.self="close">
+  <dialog ref="dialog" class="overlay" aria-labelledby="person-title" @cancel.prevent="close" @click.self="close">
     <div class="modal">
       <header class="modal-header">
-        <h2>{{ title }}</h2>
-        <button type="button" class="icon-btn" :disabled="busy" @click="close">×</button>
+        <h2 id="person-title">{{ title }}</h2>
+        <button type="button" class="icon-btn" autofocus aria-label="Закрыть карточку" :disabled="busy" @click="close">×</button>
       </header>
 
       <div v-if="loading" class="loading">Загрузка…</div>
@@ -261,16 +252,9 @@ function close() {
                 <option value="FEMALE">Женский</option>
               </select>
             </label>
-            <fieldset class="birth-date">
-              <legend>Дата рождения</legend>
-              <div class="birth-date-fields">
-                <label>День<input v-model="birthDate.day" type="text" inputmode="numeric" maxlength="2" /></label>
-                <label>Месяц<input v-model="birthDate.month" type="text" inputmode="numeric" maxlength="2" /></label>
-                <label>Год<input v-model="birthDate.year" type="text" inputmode="numeric" /></label>
-              </div>
-            </fieldset>
+            <PersonDateFields v-model="birthDate" label="Дата рождения" />
             <label>Место рождения<input v-model="form.birthPlace" type="text" /></label>
-            <label>Дата смерти<input v-model="form.deathDate" type="date" /></label>
+            <PersonDateFields v-model="deathDate" label="Дата смерти" />
             <label>Место смерти<input v-model="form.deathPlace" type="text" /></label>
           </div>
           <label class="notes">Заметки<textarea v-model="form.notes" rows="2"></textarea></label>
@@ -326,13 +310,13 @@ function close() {
       <footer class="modal-footer">
         <button v-if="!isCreating && !loadError && !loading" type="button" class="btn btn-danger" :disabled="busy" @click="removePerson">Удалить человека</button>
         <div class="spacer"></div>
-        <button type="button" class="btn btn-ghost" :disabled="busy" @click="close">Закрыть</button>
+        <button type="button" class="btn btn-ghost footer-close" :disabled="busy" @click="close">Закрыть</button>
         <button type="button" class="btn" :disabled="busy || loading || !!loadError" @click="save">
           {{ isCreating ? 'Создать' : 'Сохранить' }}
         </button>
       </footer>
     </div>
-  </div>
+  </dialog>
 </template>
 
 <style scoped>
@@ -341,15 +325,23 @@ function close() {
   padding: 8px 16px;
   color: #b42318;
 }
-.overlay {
+.overlay[open] {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
+  color: inherit;
   position: fixed;
   inset: 0;
-  background: rgba(20, 24, 30, 0.45);
+  background: transparent;
   display: flex;
   align-items: center;
   justify-content: center;
-  z-index: 50;
 }
+.overlay::backdrop { background: rgba(20, 24, 30, 0.45); }
 .modal {
   width: min(560px, 92vw);
   max-height: 88vh;
@@ -392,32 +384,6 @@ function close() {
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 10px 12px;
-}
-.birth-date {
-  min-width: 0;
-  margin: 0;
-  padding: 0;
-  border: 0;
-}
-.birth-date legend {
-  padding: 0;
-  margin-bottom: 4px;
-  color: #4b5563;
-  font-size: 12px;
-}
-.birth-date-fields {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr)) minmax(0, 1.3fr);
-  gap: 6px;
-}
-.birth-date-fields input {
-  min-width: 0;
-  font-size: 16px;
-}
-@media (max-width: 480px) {
-  .birth-date {
-    grid-column: 1 / -1;
-  }
 }
 label {
   display: flex;
@@ -500,5 +466,17 @@ textarea {
 }
 .spacer {
   flex: 1;
+}
+@media (max-width: 600px) {
+  .modal { width: 100%; height: 100%; max-height: 100dvh; border-radius: 0; }
+  .modal-header, .modal-footer { flex: 0 0 auto; padding: 8px 16px; }
+  .modal-header h2, .relations-table td { overflow-wrap: anywhere; }
+  .icon-btn, .remove { min-width: 44px; min-height: 44px; }
+  .modal-body { flex: 1; min-height: 0; padding: 16px; overscroll-behavior: contain; }
+  .grid { grid-template-columns: minmax(0, 1fr); gap: 12px; }
+  input, select, textarea { min-width: 0; font-size: 16px; min-height: 44px; }
+  .modal-footer { padding-bottom: max(8px, env(safe-area-inset-bottom)); }
+  .modal-footer .btn { min-height: 44px; }
+  .footer-close { display: none; }
 }
 </style>

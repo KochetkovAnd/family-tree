@@ -21,10 +21,8 @@ const COUPLE_GAP = 24
 const UNIT_GAP = 70
 const ROW_HEIGHT = 260
 const UNION_DOT_SIZE = 10
-// A lone parent's union dot sits below their card, so its offset has to clear
-// the card's tallest possible rendering (~122px at zoom 1, photo shown) with
-// room to spare, or at high zoom the dot overlaps the card's bottom edge.
-const UNION_OFFSET_Y_LONE = 150
+// Clear the photo, two lines of name and the dates when routing below a row.
+const UNION_OFFSET_Y_BELOW = 150
 // A couple's union dot instead sits in the horizontal gap BETWEEN the two
 // cards (see COUPLE_GAP) — it never overlaps either card regardless of card
 // height, so it can sit much closer to the parent row, right under where the
@@ -149,12 +147,11 @@ export function layoutTree(
       return Number.POSITIVE_INFINITY // no parents in scope: push after anchored units, keep stable order
     }
 
-    const originalOrder = new Map(rowUnits.map((u, i) => [u.id, i]))
+    const anchors = new Map(rowUnits.map(unit => [unit.id, anchor(unit)]))
     const ordered = [...rowUnits].sort((a, b) => {
-      const anchorDiff = anchor(a) - anchor(b)
-      if (Number.isFinite(anchorDiff)) return anchorDiff
-      // both (or one) unanchored: fall back to original array order
-      return originalOrder.get(a.id)! - originalOrder.get(b.id)!
+      const left = anchors.get(a.id)!
+      const right = anchors.get(b.id)!
+      return left === right ? 0 : left - right
     })
 
     let cursor = 0
@@ -193,10 +190,12 @@ export function layoutTree(
       .filter((p): p is { x: number; y: number } => !!p)
     if (parentPositions.length === 0) return
 
-    const isCouple = parentPositions.length === 2
+    // Only parents paired in the same visual unit have a reserved gap.
+    // A second spouse can be several cards away on this row.
+    const shareUnit = parentIds.length === 2 && unitOfPerson.get(parentIds[0]) === unitOfPerson.get(parentIds[1])
     const parentRowY = Math.max(...parentPositions.map((p) => p.y))
     const x = parentPositions.reduce((sum, p) => sum + p.x + NODE_WIDTH / 2, 0) / parentPositions.length
-    const y = parentRowY + (isCouple ? UNION_OFFSET_Y_COUPLE : UNION_OFFSET_Y_LONE)
+    const y = parentRowY + (shareUnit ? UNION_OFFSET_Y_COUPLE : UNION_OFFSET_Y_BELOW)
 
     const unionId = `union-${key}`
     unions.push({ id: unionId, position: { x: x - UNION_DOT_SIZE / 2, y: y - UNION_DOT_SIZE / 2 } })
@@ -213,7 +212,7 @@ export function layoutTree(
       (a, b) => (positions.get(a)?.x ?? 0) - (positions.get(b)?.x ?? 0),
     )
     sortedParentIds.forEach((parentId, index) => {
-      const sourceHandle = isCouple
+      const sourceHandle = shareUnit
         ? index === 0
           ? 'r-source-union'
           : 'l-source-union'

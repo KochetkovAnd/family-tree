@@ -1,24 +1,30 @@
 <script setup lang="ts">
-import { nextTick, onMounted, ref } from 'vue'
+import { onMounted, ref, shallowRef } from 'vue'
 import { VueFlow, useVueFlow, MarkerType, type Edge, type Node } from '@vue-flow/core'
 import { Background } from '@vue-flow/background'
 import { Controls } from '@vue-flow/controls'
 import { getTree } from '../api'
 import { errorMessage } from '../api/errors'
-import type { TreeGraph } from '../types/domain'
+import type { TreeGraph, TreeNode } from '../types/domain'
 import { layoutTree, type EdgeKind } from '../composables/useTreeLayout'
 import { surnameKey } from '../utils/surname'
 import { session, clearSession } from '../auth/authState'
 import { selectedTree, clearSelectedTree } from '../state/selectedTree'
 import PersonNode from './PersonNode.vue'
+import PersonFinder from './PersonFinder.vue'
 import UnionNode from './UnionNode.vue'
 import PersonEditModal from './PersonEditModal.vue'
 import TreePhotoLibrary from './TreePhotoLibrary.vue'
 
-const { fitView } = useVueFlow()
+const { fitView, getViewport, getNodes } = useVueFlow()
 
+let initializedView = false
 const nodes = ref<Node[]>([])
 const edges = ref<Edge[]>([])
+const people = shallowRef<TreeNode[]>([])
+const finderOpen = ref(false)
+const menuOpen = ref(false)
+const menuButton = ref<HTMLButtonElement>()
 const loading = ref(true)
 const loadError = ref('')
 const openPersonId = ref<string | null>(null)
@@ -43,17 +49,16 @@ async function loadTree() {
   try {
     applyGraph(await getTree())
   } catch (error) {
+    initializedView = false
     loadError.value = errorMessage(error, 'Не удалось загрузить дерево')
   } finally {
     loading.value = false
   }
-  if (!loadError.value && nodes.value.length) {
-    await nextTick()
-    requestAnimationFrame(() => fitView({ padding: 0.2 }))
-  }
 }
 
 function applyGraph(graph: TreeGraph) {
+  if (!graph.nodes.length) initializedView = false
+  people.value = graph.nodes
   const laidOut = layoutTree(graph)
 
   const personNodes = laidOut.nodes.map((n) => ({
@@ -114,6 +119,28 @@ function onNodeClick(event: { node: Node }) {
   openPersonId.value = event.node.id
 }
 
+async function initializeView() {
+  if (initializedView) return
+  initializedView = true
+  await fitView({ padding: 0.1, maxZoom: 1 })
+  if (!window.matchMedia('(max-width: 760px)').matches || getViewport().zoom >= 0.75) return
+  // At overview scale a large tree has no legible names on a phone.
+  const first = getNodes.value.filter(node => node.type === 'person')
+    .sort((a, b) => a.position.y - b.position.y || a.position.x - b.position.x)[0]
+  if (first) focusPerson(first.id)
+}
+
+function focusPerson(id: string) {
+  finderOpen.value = false
+  void fitView({ nodes: [id], minZoom: 1, maxZoom: 1 })
+}
+
+function dismissMenu() {
+  if (!menuOpen.value) return
+  menuOpen.value = false
+  menuButton.value?.focus()
+}
+
 function openCreate() {
   creatingNew.value = true
 }
@@ -135,23 +162,26 @@ async function closePhotoLibrary() {
 
 <template>
   <div class="tree-page">
-    <header class="toolbar">
+    <header class="toolbar" @keydown.esc="dismissMenu">
       <h1>{{ selectedTree?.name ?? 'Семейное дерево' }}</h1>
-      <div class="toolbar-actions">
-        <select v-model="highlightedKey" class="last-name-select">
+      <button v-if="people.length" type="button" class="btn btn-ghost find-button" @click="menuOpen = false; finderOpen = true">Найти</button>
+      <button ref="menuButton" type="button" class="btn btn-ghost menu-toggle" aria-controls="tree-actions"
+        :aria-expanded="menuOpen" @click="menuOpen = !menuOpen">Меню</button>
+      <div id="tree-actions" class="toolbar-actions" :class="{ 'is-open': menuOpen }">
+        <select v-model="highlightedKey" class="last-name-select" aria-label="Подсветить фамилию" @change="menuOpen = false">
           <option value="">Подсветить фамилию…</option>
           <option v-for="group in lastNameGroups" :key="group.key" :value="group.key">{{ group.label }}</option>
         </select>
-        <button v-if="nodes.length" class="btn" @click="openCreate">+ Новый человек</button>
-        <button type="button" class="btn btn-ghost" @click="photoLibraryOpen = true">Фототека</button>
+        <button v-if="nodes.length" class="btn" @click="menuOpen = false; openCreate()">+ Новый человек</button>
+        <button type="button" class="btn btn-ghost" @click="menuOpen = false; photoLibraryOpen = true">Фототека</button>
         <button class="btn btn-ghost" @click="clearSelectedTree">Сменить дерево</button>
         <span v-if="session" class="user-name">{{ session.displayName }}</span>
         <button class="btn btn-ghost" @click="clearSession">Выйти</button>
       </div>
     </header>
 
-    <div class="canvas">
-      <div v-if="loading" class="loading">Загрузка дерева…</div>
+    <div class="canvas" @pointerdown.capture="menuOpen = false">
+      <div v-if="loading && !nodes.length" class="loading">Загрузка дерева…</div>
       <div v-else-if="loadError" class="loading" role="alert">
         <p>{{ loadError }}</p>
         <button class="btn btn-ghost" @click="loadTree">Повторить</button>
@@ -166,7 +196,9 @@ async function closePhotoLibrary() {
         v-model:edges="edges"
         :nodes-connectable="false"
         :edges-updatable="false"
-        :min-zoom="0.15"
+        @nodes-initialized="initializeView"
+        :node-drag-threshold="5"
+        :min-zoom="0.035"
         :max-zoom="2.5"
         @node-click="onNodeClick"
       >
@@ -186,6 +218,7 @@ async function closePhotoLibrary() {
       </VueFlow>
     </div>
 
+    <PersonFinder v-if="finderOpen" :people="people" @choose="focusPerson" @close="finderOpen = false" />
     <PersonEditModal
       v-if="openPersonId || creatingNew"
       :person-id="openPersonId"
@@ -200,6 +233,7 @@ async function closePhotoLibrary() {
   display: flex;
   flex-direction: column;
   height: 100vh;
+  height: 100dvh;
 }
 .toolbar {
   display: flex;
@@ -237,6 +271,7 @@ async function closePhotoLibrary() {
 }
 .canvas {
   flex: 1;
+  min-height: 0;
   position: relative;
   background: #f7f8fa;
 }
@@ -250,5 +285,21 @@ async function closePhotoLibrary() {
 }
 .empty-tree {
   flex-direction: column;
+}
+.find-button { margin-left: auto; }
+.menu-toggle { display: none; }
+@media (max-width: 760px) {
+  .toolbar { position: relative; flex-wrap: nowrap; padding: 6px 12px; }
+  .toolbar h1 { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 16px; }
+  .toolbar button, .toolbar select { min-height: 44px; }
+  .menu-toggle { display: block; }
+  .toolbar-actions { display: none; }
+  .toolbar-actions.is-open {
+    display: grid; position: absolute; top: 100%; right: 8px; width: min(280px, calc(100vw - 16px));
+    max-height: calc(100dvh - 60px); overflow-y: auto; padding: 12px; border: 1px solid #d6dbe3;
+    border-radius: 0 0 12px 12px; background: white; box-shadow: 0 8px 24px #17263826;
+  }
+  .last-name-select { min-width: 0; max-width: 100%; font-size: 16px; }
+  .canvas :deep(.vue-flow__controls-button) { width: 44px; height: 44px; }
 }
 </style>

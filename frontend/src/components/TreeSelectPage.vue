@@ -107,7 +107,9 @@ async function submitTree() {
 
 <style scoped>
 .select-page {
-  height: 100vh;
+  min-height: 100vh;
+  min-height: 100dvh;
+  padding: 12px 0;
   display: flex;
   align-items: center;
   justify-content: center;

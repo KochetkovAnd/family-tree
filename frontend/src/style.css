@@ -47,3 +47,10 @@ body {
   padding: 5px 10px;
   font-size: 12px;
 }
+
+@media (max-width: 760px) {
+  .btn { min-height: 44px; }
+  #app :is(input[type="text"], input[type="search"], input[type="password"], select, textarea) {
+    font-size: 16px;
+  }
+}

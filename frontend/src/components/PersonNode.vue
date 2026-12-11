@@ -67,7 +67,7 @@ const years = computed(() => {
       <div v-else class="photo-placeholder">{{ initialsOf(data.firstName, data.lastName) }}</div>
     </div>
     <div class="info">
-      <div class="name">{{ fullName }}</div>
+      <div class="name" :title="fullName">{{ fullName }}</div>
       <div v-if="years" class="years">{{ years }}</div>
     </div>
   </div>
@@ -129,6 +129,11 @@ const years = computed(() => {
   color: #888;
 }
 .name {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  overflow-wrap: anywhere;
   font-size: 13px;
   font-weight: 600;
   line-height: 1.25;
